@@ -1,1 +1,25 @@
-export default async function handler(req,res){if(req.method!=='GET')return res.status(405).end();const key=process.env.RESEND_API_KEY;if(!key)return res.status(503).json({error:'Unavailable'});try{const groups=new Map();let cursor;for(let page=0;page<100;page++){const url=new URL('https://api.resend.com/contacts');url.searchParams.set('limit','100');if(cursor)url.searchParams.set('after',cursor);const r=await fetch(url,{headers:{Authorization:'Bearer '+key}});if(!r.ok)throw Error('Contacts unavailable');const j=await r.json();if(!Array.isArray(j.data))throw Error('Invalid response');for(const c of j.data){const p=c.properties;if(!p||c.unsubscribed||!p.consent_at||!['rider','partner'].includes(p.role)||! /^[A-Z]{2}$/.test(p.country)||typeof p.city!=='string')continue;const city=p.city.trim().toLowerCase();if(!city)continue;const k=p.country+'|'+city;const g=groups.get(k)||{country:p.country,city,rider:0,partner:0};g[p.role]++;groups.set(k,g);}if(!j.has_more)break;const next=j.data.at(-1)?.id;if(!next||next===cursor||page===99)throw Error('Pagination incomplete');cursor=next;}const cities=[...groups.values()];res.setHeader('Cache-Control','public, s-maxage=300');return res.status(200).json({cities});}catch{return res.status(502).json({error:'Data unavailable'});}}
+import { apiKey, listAllContacts } from './_lib/resend.js';
+import { toEntry, cityCounts } from './_lib/contacts.js';
+
+// Public per-city counts for the map. Reading every contact is slow once the list grows, so the
+// result is cached in memory (per instance) and at Vercel's edge, which serves the last result
+// while it refreshes in the background.
+let cache = { at: 0, body: null };
+const TTL = 10 * 60 * 1000;
+
+export default async function handler(req, res) {
+  if (req.method !== 'GET') return res.status(405).end();
+  if (!apiKey()) return res.status(503).json({ error: 'Unavailable' });
+  res.setHeader('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=3600');
+  if (cache.body && Date.now() - cache.at < TTL) return res.status(200).json(cache.body);
+  try {
+    const entries = (await listAllContacts()).map(toEntry).filter(Boolean);
+    const cities = [...cityCounts(entries).values()].map(g => ({ country: g.country, city: g.city, rider: g.rider, partner: g.partner }));
+    cache = { at: Date.now(), body: { cities } };
+    return res.status(200).json(cache.body);
+  } catch (error) {
+    console.error('Coverage', String(error));
+    if (cache.body) return res.status(200).json(cache.body);
+    return res.status(502).json({ error: 'Data unavailable' });
+  }
+}
