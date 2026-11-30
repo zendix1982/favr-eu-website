@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "header", "key": "accept-language", "value": "(?<lang>nl|en|de|fr|es|pt|it|tr)(?:[-_;,].*)?" }],
+      "destination": "/:lang/",
+      "permanent": false
+    },
+    { "source": "/", "destination": "/en/", "permanent": false },
+    { "source": "/index.html", "destination": "/", "permanent": true }
+  ],
+  "crons": [
+    { "path": "/api/cron/launch-signal", "schedule": "40 6 * * *" },
+    { "path": "/api/cron/nurture", "schedule": "10 8 * * *" }
+  ]
+}
